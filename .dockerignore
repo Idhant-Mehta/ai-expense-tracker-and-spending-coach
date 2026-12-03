@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!requirements.txt
+!app.py
+!analytics.py
+!sample_transactions.csv
+!.streamlit/
+.streamlit/*
+!.streamlit/config.toml

@@ -1,0 +1,21 @@
+name: Verify Goodbean
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+      - run: docker build -t goodbean .
+      - name: Check container health
+        run: |
+          docker run -d --name goodbean -p 127.0.0.1:8501:8501 goodbean
+          curl --retry 15 --retry-connrefused --retry-delay 2 --fail http://localhost:8501/_stcore/health

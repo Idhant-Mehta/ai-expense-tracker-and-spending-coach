@@ -1,6 +1,6 @@
 # Goodbean — AI Expense Tracker & Spending Coach
 
-Goodbean is a Python and Streamlit prototype for turning bank statement CSVs into a clear spending picture. It cleans transaction data, predicts merchant categories with a scikit-learn model, detects recurring payments, and flags unusually large expenses with a robust statistical method.
+Goodbean is a local-first Streamlit application for turning bank statement CSVs into a clear spending picture. It cleans transaction data, predicts merchant categories with a scikit-learn model, detects recurring payments, and flags unusually large expenses with a robust statistical method.
 
 ## What it does
 
@@ -15,7 +15,7 @@ Goodbean is a Python and Streamlit prototype for turning bank statement CSVs int
 
 ## Run locally
 
-Python 3.10 or newer is recommended.
+Use Python 3.13 for the tested dependency set.
 
 ```bash
 python -m venv .venv
@@ -48,20 +48,29 @@ There is no bank integration, external AI API, or cloud database. When run local
 
 The spending coach uses the app's computed totals and statistical flags. It does not use a generative AI model and does not provide financial advice.
 
-## Project files
+## Presentation walkthrough
 
-```text
-app.py                    Streamlit interface
-analytics.py              CSV cleaning, classifier, recurring and MAD analysis
-sample_transactions.csv   Synthetic example statement
-tests/test_analytics.py   Focused tests for data cleaning and analytics
+1. Open the included May 2026 statement. Show income, net cash flow, the category breakdown, and the daily spending spike.
+2. In **Transaction ledger**, search for Swiggy, filter categories, and correct a category. Matching normalized merchants update throughout the session. The export contains all months.
+3. In **Spending coach**, enter ₹35,000 as the May spending limit. Show the remaining budget, recurring bills, and the amount and threshold for each flagged purchase.
+4. Choose another month to see how the totals change. **Load sample statement** restores the original sample transactions.
+
+## Statement format
+
+Import one INR statement at a time. Use UTF-8 with commas, semicolons, or tabs. Limits are 5 MiB, 25,000 rows, 64 columns, and 2,048 characters per field. Ambiguous dates are day first. Debit and credit columns take precedence. Rows with amounts on both sides are skipped. Signed amounts use negative for expense and positive for income. For positive-only exports, include an explicit Debit/Credit type column to avoid relying on merchant-based direction estimates.
+
+## Deployment
+
+```sh
+docker build -t goodbean .
+docker run --rm -p 127.0.0.1:8501:8501 goodbean
 ```
 
-## Resume summary
+Open http://localhost:8501. The container uses an unprivileged account and exposes a health check at `/_stcore/health`. For shared hosting, put the app behind authenticated HTTPS with WebSocket support. On a hosted instance, uploads are processed in server memory. A restart or disconnected session can clear transactions and corrections. Budgets are session inputs. Financial data is never required to demonstrate the app.
 
-**AI Expense Tracker and Spending Coach** · *Python, Streamlit, Pandas, scikit-learn, CSV Processing, Statistical Anomaly Detection*
+## Tests
 
-- Built an application to clean bank statement CSV files, categorize transactions, summarize monthly expenses, and export processed records.
-- Trained a TF-IDF and logistic regression pipeline to classify merchants, with confidence scores and correction feedback.
-- Detected recurring payments from merchant, date interval, and amount consistency.
-- Applied category-level median absolute deviation (MAD) to flag unusually large transactions for review.
+```sh
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+```

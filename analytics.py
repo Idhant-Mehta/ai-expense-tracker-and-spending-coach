@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import re
 from typing import BinaryIO
 
@@ -83,12 +85,17 @@ def prepare_transactions(raw: pd.DataFrame, model: Pipeline | None = None) -> tu
         raise ValueError("Could not find an amount column or both debit and credit columns.")
 
     data = pd.DataFrame(index=raw.index)
-    data["date"] = pd.to_datetime(raw[columns["date"]], errors="coerce", format="mixed", dayfirst=True)
+    dates = raw[columns["date"]].astype("string").str.strip()
+    dates = dates.str.replace(r"(?<=\d)(?:Z|[+-]\d{2}:?\d{2})$", "", regex=True)
+    data["date"] = pd.to_datetime(dates, errors="coerce", format="mixed", dayfirst=True)
     data["description"] = raw[columns["description"]].astype("string").str.strip()
     if {"debit", "credit"} <= columns.keys():
-        debit = _number(raw[columns["debit"]]).fillna(0).abs()
-        credit = _number(raw[columns["credit"]]).fillna(0).abs()
-        data["amount"] = debit.where(debit.gt(0), credit)
+        sides = []
+        for side in ("debit", "credit"):
+            cells = raw[columns[side]].astype("string").str.strip()
+            sides.append(_number(cells.replace("", "0").fillna("0")).abs())
+        debit, credit = sides
+        data["amount"] = (debit + credit).where(debit.gt(0) ^ credit.gt(0))
         data["type"] = credit.gt(0).map({True: "Income", False: "Expense"})
     else:
         signed = _number(raw[columns["amount"]])
@@ -100,14 +107,24 @@ def prepare_transactions(raw: pd.DataFrame, model: Pipeline | None = None) -> tu
             data.loc[explicit, "type"] = "Expense"
             data.loc[types.str.contains(r"credit|deposit|income|salary|cr\b", regex=True, na=False), "type"] = "Income"
 
-    valid = data["date"].notna() & data["description"].notna() & data["description"].ne("") & data["amount"].notna() & data["amount"].gt(0)
+    valid = data["date"].notna() & data["description"].notna() & data["description"].ne("") & data["amount"].notna() & data["amount"].gt(0) & data["amount"].lt(float("inf"))
     rejected = int((~valid).sum())
     data = data.loc[valid].copy()
     data["merchant"] = data["description"].map(normalize_merchant)
+    if data.empty:
+        return data.assign(category=pd.Series(dtype="string"), confidence=pd.Series(dtype=float)), rejected
     classifier = model or build_classifier()
-    data["category"] = classifier.predict(data["merchant"])
-    data["confidence"] = classifier.predict_proba(data["merchant"]).max(axis=1)
-    if "amount" in columns and "type" not in columns and not {"debit", "credit"} <= columns.keys():
+    merchants = data["merchant"].drop_duplicates()
+    predictions = {}
+    confidence = {}
+    for start in range(0, len(merchants), 256):
+        batch = merchants.iloc[start:start + 256]
+        probabilities = classifier.predict_proba(batch)
+        predictions.update(zip(batch, classifier.classes_[probabilities.argmax(axis=1)]))
+        confidence.update(zip(batch, probabilities.max(axis=1)))
+    data["category"] = data["merchant"].map(predictions)
+    data["confidence"] = data["merchant"].map(confidence)
+    if "type" not in columns and not {"debit", "credit"} <= columns.keys() and not signed.loc[data.index].lt(0).any():
         # Positive-only bank exports commonly contain expenses; use the text model to spot income rows.
         data.loc[data["type"].eq("Income") & data["category"].ne("Income"), "type"] = "Expense"
     return data.reset_index(drop=True), rejected
@@ -165,9 +182,40 @@ def analyze_transactions(transactions: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
+MAX_BYTES = 5 * 1024 * 1024
+MAX_ROWS = 25_000
+
+
 def read_uploaded_csv(file: BinaryIO) -> pd.DataFrame:
-    """Read a bank statement CSV, tolerating UTF-8 BOM and common delimiter issues."""
+    payload = file.read(MAX_BYTES + 1)
+    if len(payload) > MAX_BYTES:
+        raise ValueError("Choose a CSV of 5 MiB or less.")
     try:
-        return pd.read_csv(file, encoding="utf-8-sig", sep=None, engine="python")
-    except (UnicodeDecodeError, pd.errors.ParserError) as error:
-        raise ValueError(f"Could not read this CSV file: {error}") from error
+        stream = io.StringIO(payload.decode("utf-8-sig"), newline="")
+        dialect = csv.Sniffer().sniff(stream.readline(), delimiters=",;\t")
+        stream.seek(0)
+        reader = csv.reader(stream, dialect=dialect, strict=True)
+        header = [cell.strip() for cell in next(reader)]
+        if len(header) > 64 or len(set(name.casefold() for name in header)) != len(header):
+            raise ValueError("Use distinct column names and at most 64 columns.")
+        rows = []
+        for row in reader:
+            if not row:
+                continue
+            if len(row) != len(header):
+                raise ValueError(f"Column count differs on line {reader.line_num}.")
+            if len(rows) >= MAX_ROWS or any(len(cell) > 2048 for cell in row):
+                raise ValueError("Choose a CSV with at most 25,000 rows and 2,048 characters per field.")
+            rows.append(row)
+        return pd.DataFrame(rows, columns=header)
+    except (UnicodeDecodeError, csv.Error, StopIteration) as error:
+        raise ValueError("Choose a UTF-8 CSV with comma, semicolon or tab separators.") from error
+
+
+def export_csv(transactions: pd.DataFrame) -> bytes:
+    exported = transactions.copy()
+    for column in ("description", "merchant"):
+        values = exported[column].astype("string")
+        formula = values.str.match(r"^\s*[=+@-]|^[\t\r\n]", na=False)
+        exported.loc[formula, column] = "'" + values[formula]
+    return exported.to_csv(index=False).encode("utf-8-sig")
