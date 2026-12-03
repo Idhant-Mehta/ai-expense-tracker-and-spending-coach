@@ -18,7 +18,7 @@ jobs:
       - name: Check container health
         run: |
           docker run -d --name goodbean -p 127.0.0.1:8501:8501 goodbean
-          curl --retry 15 --retry-connrefused --retry-delay 2 --fail http://localhost:8501/_stcore/health
+          curl --retry 15 --retry-all-errors --retry-delay 2 --fail http://127.0.0.1:8501/_stcore/health
       - name: Exercise the presentation in Chromium
         run: |
           python -m pip install playwright
