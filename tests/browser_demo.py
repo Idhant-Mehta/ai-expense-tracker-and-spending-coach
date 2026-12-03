@@ -13,7 +13,7 @@ def main():
         page.goto("http://127.0.0.1:8501")
         expect(page.get_by_role("heading", name="Spending overview")).to_be_visible(timeout=60000)
         expect(page.get_by_text("Spending by category", exact=True)).to_be_visible()
-        expect(page.locator("canvas").first).to_be_visible(timeout=30000)
+        expect(page.get_by_role("tabpanel", name="Overview").get_by_role("img").first).to_be_visible(timeout=30000)
         page.screenshot(path=screenshots / "overview-desktop.png")
         page.get_by_role("tab", name="Transaction ledger").click()
         search = page.get_by_role("textbox", name="Find a transaction")
